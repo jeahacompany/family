@@ -240,8 +240,9 @@ footer button{color:#9aa3b5; text-decoration:underline}
    우리집 자산 — 프론트엔드 (파일 1개, 프레임워크 없음)
    서버는 Supabase의 public.family_api() 함수 하나만 호출한다.
    ============================================================ */
-const VERSION = 'v2.4.1';
+const VERSION = 'v2.4.2';
 const CHANGELOG = [
+  ['v2.4.2', '2026-07-20', '카드값 0원 = "그 달 안 씀"으로 기록 (미입력과 구분). 기록 지우기는 별도 버튼으로'],
   ['v2.4.1', '2026-07-20', '카드값 기간 버튼 변경 — 이번달·3개월·6개월·올해·작년. 이번달 누르면 오늘 기준 달로 복귀'],
   ['v2.4.0', '2026-07-20', '월별 카드값 화면 재설계 — 일시불/할부 색 구분 누적 그래프, 전달 대비 자동 분석(뭐가 늘었는지), 3개월·6개월·1년 보기 전환'],
   ['v2.3.0', '2026-07-20', '월별 카드값 개선 — ◀▶ 월 이동으로 과거 달 입력, 일시불/할부 나눠서 기록, 가계부 연동 유지'],
@@ -1219,7 +1220,9 @@ function renderCards(){
     const p = partsOf(billRec(c.id, BILL_YM));
     const pp = partsOf(billRec(c.id, prevYm));
     let sub='';
-    if(p){
+    if(p && p.total===0){
+      sub = '<span style="color:var(--green)">이 달은 카드 안 씀</span>';
+    }else if(p){
       sub = `<span style="color:${C_LUMP}">일시불 ${fmtKor(p.lump)}</span> · <span style="color:${C_INST}">할부 ${fmtKor(p.inst)}</span>`;
       if(pp){ const d=p.total-pp.total;
         sub += d===0?' · <span class="muted">전달과 같음</span>'
@@ -1229,7 +1232,7 @@ function renderCards(){
     }
     return `<div class="rec-item" onclick='openBillForm(${JSON.stringify(c.id)})'>
       <span class="nm">${esc(c.name)}<div class="rec-sub">${sub}</div></span>
-      <span class="amt">${p?fmt(p.total)+'원':'<span class="muted">미입력</span>'}</span>
+      <span class="amt">${p ? (p.total===0 ? '<span style="color:var(--green)">0원 ✓</span>' : fmt(p.total)+'원') : '<span class="muted">미입력</span>'}</span>
     </div>`;
   }).join('');
 
@@ -1288,8 +1291,11 @@ function openBillForm(cardId){
     <div class="f-row"><label>일시불 금액</label><input id="blLump" inputmode="numeric" placeholder="0" value="${lumpInit?fmt(lumpInit):''}"><div class="kor-hint" id="blLumpHint"></div></div>
     <div class="f-row"><label>할부 금액</label><input id="blInst" inputmode="numeric" placeholder="0" value="${instV?fmt(instV):''}"><div class="kor-hint" id="blInstHint"></div></div>
     <div class="kor-hint" id="blSumHint" style="margin-bottom:10px"></div>
-    <div class="muted" style="margin-bottom:6px">카드사 앱의 청구내역에서 일시불/할부를 나눠 적으세요. 합계가 그 달 결제일 지출로 가계부에 자동 반영됩니다. (둘 다 0원 저장 = 지우기)</div>
-    <div class="m-actions"><button class="btn btn-primary" onclick='saveBill(${JSON.stringify(cardId)})'>저장</button></div>`);
+    <div class="muted" style="margin-bottom:6px">카드사 앱의 청구내역에서 일시불/할부를 나눠 적으세요. 합계가 그 달 결제일 지출로 가계부에 자동 반영됩니다.<br><b>0원으로 저장하면 "그 달 카드 안 씀"으로 기록</b>됩니다.</div>
+    <div class="m-actions">
+      ${cur?`<button class="btn btn-danger" onclick='deleteBill(${JSON.stringify(cardId)})'>기록 지우기</button>`:''}
+      <button class="btn btn-primary" onclick='saveBill(${JSON.stringify(cardId)})'>저장</button>
+    </div>`);
   moneyInput($('blLump'), $('blLumpHint'));
   moneyInput($('blInst'), $('blInstHint'));
   const updSum = ()=>{
@@ -1311,11 +1317,18 @@ function openBillForm(cardId){
 }
 async function saveBill(cardId){
   try{
+    const total = moneyVal($('blLump')) + moneyVal($('blInst'));
     await api('cardBillSave', TOKEN, { cardId: cardId, ym: $('blYm').value,
-      lumpPart: moneyVal($('blLump')), instPart: moneyVal($('blInst')),
-      amount: moneyVal($('blLump')) + moneyVal($('blInst')) });
-    closeModal(); toast('저장했습니다'); await refreshCards();
+      lumpPart: moneyVal($('blLump')), instPart: moneyVal($('blInst')), amount: total });
+    closeModal(); toast(total===0 ? '"안 쓴 달"로 기록했습니다' : '저장했습니다'); await refreshCards();
   }catch(e){ alert(e.message); reportError('saveBill', e.message); }
+}
+async function deleteBill(cardId){
+  if(!confirm('이 달 기록을 지울까요? (미입력 상태로 돌아갑니다)')) return;
+  try{
+    await api('cardBillDelete', TOKEN, cardId, $('blYm').value);
+    closeModal(); toast('지웠습니다'); await refreshCards();
+  }catch(e){ alert(e.message); }
 }
 function openCardForm(id){
   const it = id ? CARDS.find(c=>c.id===id) : null;
